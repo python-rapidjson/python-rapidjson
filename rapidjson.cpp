@@ -12,8 +12,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <new>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "rapidjson/reader.h"
@@ -2380,14 +2382,22 @@ decoder_new(PyTypeObject* type, PyObject* args, PyObject* kwargs)
 /////////////
 
 
+struct PyObjectDeleter {
+    void operator()(PyObject* object) const { Py_DECREF(object); }
+};
+
+
+using PyObjectPtr = std::unique_ptr<PyObject, PyObjectDeleter>;
+
+
 struct DictItem {
     std::string key;
-    PyObject* value;
+    PyObjectPtr value;
 
     DictItem(std::string k,
-             PyObject* v)
+             PyObjectPtr v)
         : key(k),
-          value(v)
+          value(std::move(v))
         {}
 
     bool operator<(const DictItem& other) const {
@@ -2647,6 +2657,8 @@ dumps_internal(
 
         if (!(mappingMode & MM_SORT_KEYS)) {
             while (PyDict_Next(object, &pos, &key, &item)) {
+                // Key coercion and encoding may release the dict's reference to item.
+                PyObjectPtr itemRef(Py_NewRef(item));
                 if (mappingMode & MM_COERCE_KEYS_TO_STRINGS) {
                     if (!PyUnicode_Check(key)) {
                         coercedKey = PyObject_Str(key);
@@ -2687,6 +2699,8 @@ dumps_internal(
             std::vector<DictItem> items;
 
             while (PyDict_Next(object, &pos, &key, &item)) {
+                // Key coercion and encoding may release the dict's reference to item.
+                PyObjectPtr itemRef(Py_NewRef(item));
                 if (mappingMode & MM_COERCE_KEYS_TO_STRINGS) {
                     if (!PyUnicode_Check(key)) {
                         coercedKey = PyObject_Str(key);
@@ -2703,7 +2717,7 @@ dumps_internal(
                         return false;
                     }
                     ASSERT_VALID_SIZE(l);
-                    items.push_back(DictItem(std::string(key_str, l), item));
+                    items.push_back(DictItem(std::string(key_str, l), std::move(itemRef)));
                 } else if (!(mappingMode & MM_SKIP_NON_STRING_KEYS)) {
                     PyErr_SetString(PyExc_TypeError, "keys must be strings");
                     assert(!coercedKey);
@@ -2718,7 +2732,7 @@ dumps_internal(
                 writer->Key(items[i].key.c_str(), (SizeType) items[i].key.length());
                 if (Py_EnterRecursiveCall(" while JSONifying dict object"))
                     return false;
-                bool r = RECURSE(items[i].value);
+                bool r = RECURSE(items[i].value.get());
                 Py_LeaveRecursiveCall();
                 if (!r)
                     return false;

@@ -126,6 +126,64 @@ def test_dumps_default_issue238():
     assert len(rj.loads(result)) == 256
 
 
+@pytest.mark.parametrize('sort_keys', [False, True])
+@pytest.mark.parametrize('fail', [False, True])
+def test_dumps_default_issue266(sort_keys, fail):
+    import weakref
+
+    class List(list):
+        pass
+
+    dct = {'k': List([object(), 'orig_1', 'orig_2'])}
+    value = weakref.ref(dct['k'])
+
+    def default(obj):
+        dct.clear()
+        assert value() is not None
+        if fail:
+            raise ValueError('default failed')
+        return 0
+
+    if fail:
+        with pytest.raises(ValueError, match='default failed'):
+            rj.dumps(dct, default=default, sort_keys=sort_keys)
+    else:
+        result = rj.dumps(dct, default=default, sort_keys=sort_keys)
+        assert result == '{"k":[0,"orig_1","orig_2"]}'
+    assert value() is None
+
+
+@pytest.mark.parametrize('sort_keys', [False, True])
+@pytest.mark.parametrize('fail', [False, True])
+def test_dict_value_lifetime_during_key_coercion(dumps, sort_keys, fail):
+    import weakref
+
+    class List(list):
+        pass
+
+    class Key:
+        def __str__(self):
+            dct.clear()
+            assert value() is not None
+            if sort_keys:
+                assert staged() is not None
+            if fail:
+                raise ValueError('key failed')
+            return 'k'
+
+    dct = {'a': List([1]), Key(): List([2])}
+    staged = weakref.ref(dct['a'])
+    value = weakref.ref(next(reversed(dct.values())))
+    mode = rj.MM_COERCE_KEYS_TO_STRINGS | (rj.MM_SORT_KEYS if sort_keys else 0)
+    if fail:
+        with pytest.raises(ValueError, match='key failed'):
+            dumps(dct, mapping_mode=mode)
+    else:
+        assert dumps(dct, mapping_mode=mode) == '{"a":[1],"k":[2]}'
+    assert value() is None
+    assert staged() is None
+
+
 def test_encoder_default():
     class ComplexEncoder(rj.Encoder):
         def default(self, obj):
