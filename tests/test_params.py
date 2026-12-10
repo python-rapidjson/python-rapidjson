@@ -506,6 +506,64 @@ def test_datetime_offset_without_sign(value, dumps, loads):
     assert loaded == value
 
 
+@pytest.mark.parametrize(
+    'value', [
+        datetime(1900, 1, 1, 12, tzinfo=timezone(timedelta(minutes=19, seconds=32))),
+        datetime(1900, 1, 1, 12, tzinfo=timezone(-timedelta(hours=4, seconds=56))),
+        datetime(2020, 1, 2, 3, 4, 5, 6,
+                 tzinfo=timezone(timedelta(hours=5, seconds=7, microseconds=8))),
+        datetime(2020, 1, 2, 3, 4, 5,
+                 tzinfo=timezone(-timedelta(seconds=1, microseconds=500000))),
+        time(10, 20, 30, tzinfo=timezone(timedelta(seconds=1))),
+        time(10, 20, 30, 40, tzinfo=timezone(-timedelta(hours=23, minutes=59, seconds=59,
+                                                         microseconds=999999))),
+    ]
+)
+def test_datetime_offset_with_seconds(value, dumps, loads):
+    # UTC offsets with seconds or microseconds, such as the LMT offsets of historical
+    # dates in the tz database, must not be truncated to whole minutes
+    dumped = dumps(value, datetime_mode=rj.DM_ISO8601)
+    assert dumped == '"%s"' % value.isoformat()
+    loaded = loads(dumped, datetime_mode=rj.DM_ISO8601)
+    assert loaded == value
+    assert loaded.utcoffset() == value.utcoffset()
+
+    if isinstance(value, datetime):
+        shifted = loads(dumped, datetime_mode=rj.DM_ISO8601 | rj.DM_SHIFT_TO_UTC)
+        assert shifted == value
+        assert shifted.utcoffset() == timedelta(0)
+    else:
+        with pytest.raises(ValueError, match='cannot be shifted to UTC'):
+            loads(dumped, datetime_mode=rj.DM_ISO8601 | rj.DM_SHIFT_TO_UTC)
+
+
+@pytest.mark.parametrize('offset', [timedelta(days=1), timedelta(days=-30000)])
+def test_datetime_offset_out_of_range(offset, dumps):
+    class DateTime(datetime):
+        def utcoffset(self):
+            return offset
+
+    with pytest.raises(ValueError, match='UTC offset'):
+        dumps(DateTime(2020, 1, 2, 3, 4, 5, 6), datetime_mode=rj.DM_ISO8601)
+
+
+@pytest.mark.parametrize(
+    'value', [
+        '10:20:30+01:00:6',
+        '10:20:30+01:00:60',
+        '10:20:30+01:00:00.',
+        '10:20:30+01:00:00.1234567',
+        '10:20:30+01:00:00,5',
+        '10:20:30+01:00.5',
+        '1999-12-03T10:20:30+01:00:0x',
+    ]
+)
+def test_datetime_invalid_offset_with_seconds(value, dumps, loads):
+    dumped = dumps(value, datetime_mode=rj.DM_ISO8601)
+    loaded = loads(dumped, datetime_mode=rj.DM_ISO8601)
+    assert loaded == value
+
+
 def test_uuid_mode(dumps, loads):
     assert rj.UM_NONE == 0
     assert rj.UM_CANONICAL == 1

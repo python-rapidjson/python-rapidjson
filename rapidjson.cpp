@@ -1376,24 +1376,44 @@ struct PyHandler {
         return year > 0 && month >= 1 && month <= 12 && day >= 1 && day <= days_per_month(year, month);
     }
 
-    bool IsIso8601Offset(const char* str, int& tzoff) {
+    bool IsIso8601Offset(const char* str, SizeType length, int& tzoff, int& tzusecs) {
+        // Accept the "+HH:MM", "+HH:MM:SS" and "+HH:MM:SS.ffffff" forms, as emitted by
+        // Python's isoformat() and dumps()
+        if (length != 6 && length != 9 && (length < 11 || length > 16)) return false;
+
         if ((str[0] != '+' && str[0] != '-')
             || !isdigit(str[1]) || !isdigit(str[2]) || str[3] != ':'
             || !isdigit(str[4]) || !isdigit(str[5])) return false;
 
-        int hofs = 0, mofs = 0, tzsign = 1;
+        int hofs = 0, mofs = 0, sofs = 0, usofs = 0, tzsign = 1;
         hofs = digit(1)*10 + digit(2);
         mofs = digit(4)*10 + digit(5);
 
-        if (hofs > 23 || mofs > 59) return false;
+        if (length > 6) {
+            if (str[6] != ':' || !isdigit(str[7]) || !isdigit(str[8])) return false;
+            sofs = digit(7)*10 + digit(8);
+
+            if (length > 9) {
+                if (str[9] != '.') return false;
+                int scale = 100000;
+                for (SizeType i = 10; i < length; i++, scale /= 10) {
+                    if (!isdigit(str[i])) return false;
+                    usofs += digit(i) * scale;
+                }
+            }
+        }
+
+        if (hofs > 23 || mofs > 59 || sofs > 59) return false;
 
         if (str[0] == '-') tzsign = -1;
-        tzoff = tzsign * (hofs * 3600 + mofs * 60);
+        tzoff = tzsign * (hofs * 3600 + mofs * 60 + sofs);
+        tzusecs = tzsign * usofs;
         return true;
     }
 
     bool IsIso8601Time(const char* str, SizeType length,
-                       int& hours, int& mins, int& secs, int& usecs, int& tzoff) {
+                       int& hours, int& mins, int& secs, int& usecs,
+                       int& tzoff, int& tzusecs) {
         // we've already checked that str is a minimum valid length, but nothing else
         if (!isdigit(str[0]) || !isdigit(str[1]) || str[2] != ':'
             || !isdigit(str[3]) || !isdigit(str[4]) || str[5] != ':'
@@ -1405,59 +1425,45 @@ struct PyHandler {
 
         if (hours > 23 || mins > 59 || secs > 59) return false;
 
-        if (length == 8 || (length == 9 && str[8] == 'Z')) {
-            // just time
+        SizeType pos = 8;
+
+        if (pos < length && str[pos] == '.') {
+            // we need at least 1 more digit, and at most 9: digits after the sixth
+            // are ignored
+            SizeType start = ++pos;
+            int scale = 100000;
+            while (pos < length && isdigit(str[pos])) {
+                usecs += digit(pos) * scale;
+                scale /= 10;
+                pos++;
+            }
+            if (pos == start || pos - start > 9) return false;
+        }
+
+        if (pos == length || (pos + 1 == length && str[pos] == 'Z')) {
+            // no offset
             return true;
         }
 
-
-        if (length == 14 && (str[8] == '-' || str[8] == '+')) {
-            return IsIso8601Offset(&str[8], tzoff);
-        }
-
-        // at this point we need a . AND at least 1 more digit
-        if (length == 9 || str[8] != '.' || !isdigit(str[9])) return false;
-
-        int usecLength;
-        if (str[length - 1] == 'Z') {
-            usecLength = length - 10;
-        } else if (str[length - 3] == ':') {
-            if (!IsIso8601Offset(&str[length - 6], tzoff)) return false;
-            usecLength = length - 15;
-        } else {
-            usecLength = length - 9;
-        }
-
-        if (usecLength > 9) return false;
-
-        switch (usecLength) {
-            case 9: if (!isdigit(str[17])) { return false; }
-            case 8: if (!isdigit(str[16])) { return false; }
-            case 7: if (!isdigit(str[15])) { return false; }
-            case 6: if (!isdigit(str[14])) { return false; } usecs += digit(14);
-            case 5: if (!isdigit(str[13])) { return false; } usecs += digit(13)*10;
-            case 4: if (!isdigit(str[12])) { return false; } usecs += digit(12)*100;
-            case 3: if (!isdigit(str[11])) { return false; } usecs += digit(11)*1000;
-            case 2: if (!isdigit(str[10])) { return false; } usecs += digit(10)*10000;
-            case 1: if (!isdigit(str[9])) { return false; } usecs += digit(9)*100000;
-        }
-
-        return true;
+        return IsIso8601Offset(&str[pos], length - pos, tzoff, tzusecs);
     }
 
     bool IsIso8601(const char* str, SizeType length,
                    int& year, int& month, int& day,
-                   int& hours, int& mins, int &secs, int& usecs, int& tzoff) {
+                   int& hours, int& mins, int &secs, int& usecs,
+                   int& tzoff, int& tzusecs) {
         year = -1;
-        month = day = hours = mins = secs = usecs = tzoff = 0;
+        month = day = hours = mins = secs = usecs = tzoff = tzusecs = 0;
 
-        // Early exit for values that are clearly not valid (too short or too long)
-        if (length < 8 || length > 35) return false;
+        // Early exit for values that are clearly not valid (too short or too long):
+        // the longest is a date, a time with nine fractional digits and an offset
+        // with microseconds
+        if (length < 8 || length > 45) return false;
 
         bool isDate = str[4] == '-' && str[7] == '-';
 
         if (!isDate) {
-            return IsIso8601Time(str, length, hours, mins, secs, usecs, tzoff);
+            return IsIso8601Time(str, length, hours, mins, secs, usecs, tzoff, tzusecs);
         }
 
         if (length == 10) {
@@ -1467,7 +1473,8 @@ struct PyHandler {
         if (length > 18 && (str[10] == 'T' || str[10] == ' ')) {
             // if it looks like a date + time, validate date + time
             return IsIso8601Date(str, year, month, day)
-                && IsIso8601Time(&str[11], length - 11, hours, mins, secs, usecs, tzoff);
+                && IsIso8601Time(&str[11], length - 11, hours, mins, secs, usecs,
+                                 tzoff, tzusecs);
         }
         // can't be valid
         return false;
@@ -1475,7 +1482,8 @@ struct PyHandler {
 
     bool HandleIso8601(const char* str, SizeType length,
                        int year, int month, int day,
-                       int hours, int mins, int secs, int usecs, int tzoff) {
+                       int hours, int mins, int secs, int usecs,
+                       int tzoff, int tzusecs) {
         // we treat year 0 as invalid and thus the default when there is no date
         bool hasDate = year > 0;
 
@@ -1488,7 +1496,16 @@ struct PyHandler {
         }
 
         bool isZ = str[length - 1] == 'Z';
-        bool hasOffset = !isZ && (str[length - 6] == '-' || str[length - 6] == '+');
+        // IsIso8601() already validated the value: a sign after the seconds of the
+        // time can only start an offset
+        SizeType timeStart = hasDate ? 11 : 0;
+        bool hasOffset = false;
+        for (SizeType i = timeStart + 8; i < length; i++) {
+            if (str[i] == '+' || str[i] == '-') {
+                hasOffset = true;
+                break;
+            }
+        }
 
         PyObject* value;
 
@@ -1508,7 +1525,7 @@ struct PyHandler {
             } else {
                 value = PyTime_FromTime(hours, mins, secs, usecs);
             }
-        } else if (!hasDate && datetimeMode & DM_SHIFT_TO_UTC && tzoff) {
+        } else if (!hasDate && datetimeMode & DM_SHIFT_TO_UTC && (tzoff || tzusecs)) {
             PyErr_Format(PyExc_ValueError,
                          "Time literal cannot be shifted to UTC: %s", str);
             value = NULL;
@@ -1516,7 +1533,7 @@ struct PyHandler {
             value = PyDateTimeAPI->Time_FromTime(
                 hours, mins, secs, usecs, timezone_utc, PyDateTimeAPI->TimeType);
         } else {
-            PyObject* offset = PyDateTimeAPI->Delta_FromDelta(0, tzoff, 0, 1,
+            PyObject* offset = PyDateTimeAPI->Delta_FromDelta(0, tzoff, tzusecs, 1,
                                                               PyDateTimeAPI->DeltaType);
             if (offset == NULL) {
                 value = NULL;
@@ -1592,12 +1609,12 @@ struct PyHandler {
         PyObject* value;
 
         if (datetimeMode != DM_NONE) {
-            int year, month, day, hours, mins, secs, usecs, tzoff;
+            int year, month, day, hours, mins, secs, usecs, tzoff, tzusecs;
 
             if (IsIso8601(str, length, year, month, day,
-                          hours, mins, secs, usecs, tzoff))
+                          hours, mins, secs, usecs, tzoff, tzusecs))
                 return HandleIso8601(str, length, year, month, day,
-                                     hours, mins, secs, usecs, tzoff);
+                                     hours, mins, secs, usecs, tzoff, tzusecs);
         }
 
         if (uuidMode != UM_NONE && IsUuid(str, length))
@@ -2733,7 +2750,7 @@ dumps_internal(
         PyObject* dtObject = object;
         PyObject* asUTC = NULL;
 
-        const int ISOFORMAT_LEN = 42;
+        const int ISOFORMAT_LEN = 64;
         char isoformat[ISOFORMAT_LEN];
         memset(isoformat, 0, ISOFORMAT_LEN);
 
@@ -2807,7 +2824,7 @@ dumps_internal(
                     if (datetime_mode_format(datetimeMode) == DM_ISO8601)
                         strcpy(timeZone, "+00:00");
                 } else if (datetime_mode_format(datetimeMode) == DM_ISO8601) {
-                    int seconds_from_utc = 0;
+                    long long usecs_from_utc = 0;
 
                     if (PyObject_IsTrue(utcOffset)) {
                         PyObject* tsObj = PyObject_CallMethodObjArgs(utcOffset,
@@ -2819,23 +2836,51 @@ dumps_internal(
                             return false;
                         }
 
-                        seconds_from_utc = (int) PyFloat_AsDouble(tsObj);
+                        double seconds_from_utc = PyFloat_AsDouble(tsObj);
 
                         Py_DECREF(tsObj);
+
+                        if (seconds_from_utc == -1.0 && PyErr_Occurred()) {
+                            Py_DECREF(utcOffset);
+                            return false;
+                        }
+
+                        if (!(fabs(seconds_from_utc) < 86400.0)) {
+                            // Like Python's tzinfo, refuse offsets of a day or more
+                            Py_DECREF(utcOffset);
+                            PyErr_SetString(PyExc_ValueError,
+                                            "UTC offset must be strictly between"
+                                            " -24 and 24 hours");
+                            return false;
+                        }
+
+                        // Keep the seconds and microseconds of the offset, if any
+                        usecs_from_utc = llround(seconds_from_utc * 1000000.0);
                     }
 
                     char sign = '+';
 
-                    if (seconds_from_utc < 0) {
+                    if (usecs_from_utc < 0) {
                         sign = '-';
-                        seconds_from_utc = -seconds_from_utc;
+                        usecs_from_utc = -usecs_from_utc;
                     }
 
-                    unsigned tz_hour = seconds_from_utc / 3600;
-                    unsigned tz_min = (seconds_from_utc % 3600) / 60;
+                    unsigned tz_usec = (unsigned) (usecs_from_utc % 1000000);
+                    long long tz_seconds = usecs_from_utc / 1000000;
+                    unsigned tz_hour = (unsigned) (tz_seconds / 3600);
+                    unsigned tz_min = (unsigned) ((tz_seconds % 3600) / 60);
+                    unsigned tz_sec = (unsigned) (tz_seconds % 60);
 
-                    snprintf(timeZone, TIMEZONE_LEN-1, "%c%02u:%02u",
-                             sign, tz_hour, tz_min);
+                    // Same format as Python's isoformat()
+                    if (tz_usec)
+                        snprintf(timeZone, TIMEZONE_LEN-1, "%c%02u:%02u:%02u.%06u",
+                                 sign, tz_hour, tz_min, tz_sec, tz_usec);
+                    else if (tz_sec)
+                        snprintf(timeZone, TIMEZONE_LEN-1, "%c%02u:%02u:%02u",
+                                 sign, tz_hour, tz_min, tz_sec);
+                    else
+                        snprintf(timeZone, TIMEZONE_LEN-1, "%c%02u:%02u",
+                                 sign, tz_hour, tz_min);
                 }
             }
             Py_DECREF(utcOffset);
