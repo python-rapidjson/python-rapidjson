@@ -487,6 +487,25 @@ def test_datetime_fractional_values(value, expected, dumps, loads):
     assert loaded == expected
 
 
+@pytest.mark.parametrize(
+    'value', [
+        '10:20:30.12:34',
+        '10:20:30.1234501:00',
+        '10:20:30.123456789.01:00',
+        '1999-12-03T10:20:30.12:34',
+        '1999-12-03T10:20:30.1234505:30',
+        '1999-12-03T10:20:30.123456T05:30',
+        '1999-12-03T10:20:30.123456Z05:30',
+    ]
+)
+def test_datetime_offset_without_sign(value, dumps, loads):
+    # The UTC offset must start with a sign: these are not ISO 8601 values,
+    # and must not be loaded as truncated naive times/datetimes
+    dumped = dumps(value, datetime_mode=rj.DM_ISO8601)
+    loaded = loads(dumped, datetime_mode=rj.DM_ISO8601)
+    assert loaded == value
+
+
 def test_uuid_mode(dumps, loads):
     assert rj.UM_NONE == 0
     assert rj.UM_CANONICAL == 1
