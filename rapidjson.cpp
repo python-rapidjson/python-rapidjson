@@ -1377,7 +1377,8 @@ struct PyHandler {
     }
 
     bool IsIso8601Offset(const char* str, int& tzoff) {
-        if (!isdigit(str[1]) || !isdigit(str[2]) || str[3] != ':'
+        if ((str[0] != '+' && str[0] != '-')
+            || !isdigit(str[1]) || !isdigit(str[2]) || str[3] != ':'
             || !isdigit(str[4]) || !isdigit(str[5])) return false;
 
         int hofs = 0, mofs = 0, tzsign = 1;
