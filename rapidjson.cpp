@@ -2792,6 +2792,16 @@ dumps_internal(
                 if (datetimeMode & DM_SHIFT_TO_UTC) {
                     // If it's not already in UTC, shift the value
                     if (PyObject_IsTrue(utcOffset)) {
+                        if (!PyObject_HasAttr(object, astimezone_name)) {
+                            // Like loads(), refuse to shift a time value: without a
+                            // date there is no way to do that
+                            Py_DECREF(utcOffset);
+                            PyErr_Format(PyExc_ValueError,
+                                         "Time value cannot be shifted to UTC: %R",
+                                         object);
+                            return false;
+                        }
+
                         asUTC = PyObject_CallMethodObjArgs(object, astimezone_name,
                                                            timezone_utc, NULL);
 

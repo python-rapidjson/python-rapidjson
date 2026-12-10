@@ -441,6 +441,37 @@ def test_datetime_mode_loads(dumps, loads):
 
 
 @pytest.mark.parametrize(
+    'mode, utc_expected, naive_expected, shifted_expected', [
+        (rj.DM_ISO8601, '"10:20:30+00:00"', '"10:20:30"', '"08:20:30+00:00"'),
+        (rj.DM_UNIX_TIME, '37230.0', '37230.0', '30030.0'),
+    ]
+)
+def test_datetime_mode_shift_time_to_utc(mode, utc_expected, naive_expected,
+                                         shifted_expected, dumps):
+    mode |= rj.DM_SHIFT_TO_UTC
+
+    # A time value cannot be shifted to UTC: like loads(), dumps() must raise a
+    # ValueError, not leak an AttributeError about time.astimezone()
+    value = time(10, 20, 30, tzinfo=timezone(timedelta(hours=2)))
+    with pytest.raises(ValueError, match='cannot be shifted to UTC'):
+        dumps(value, datetime_mode=mode)
+    with pytest.raises(ValueError, match='cannot be shifted to UTC'):
+        dumps([value], datetime_mode=mode)
+
+    # A time subclass that knows how to shift itself is still trusted to do so
+    class ShiftableTime(time):
+        def astimezone(self, tz):
+            return time(8, 20, 30, tzinfo=tz)
+
+    shiftable = ShiftableTime(10, 20, 30, tzinfo=timezone(timedelta(hours=2)))
+    assert dumps(shiftable, datetime_mode=mode) == shifted_expected
+
+    # Values already in UTC, or naive, do not need to be shifted
+    assert dumps(time(10, 20, 30, tzinfo=timezone.utc), datetime_mode=mode) == utc_expected
+    assert dumps(time(10, 20, 30), datetime_mode=mode) == naive_expected
+
+
+@pytest.mark.parametrize(
     'value', [date.today(), datetime.now(), time(10,20,30)])
 def test_datetime_values(value, dumps, loads):
     with pytest.raises(TypeError):
