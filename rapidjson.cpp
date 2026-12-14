@@ -1491,7 +1491,9 @@ struct PyHandler {
 
         PyObject* value;
 
-        if ((datetimeMode & DM_NAIVE_IS_UTC || isZ) && !hasOffset) {
+        bool isNaive = !hasOffset && !isZ;
+        if ((isNaive && (datetimeMode & DM_NAIVE_IS_UTC))
+            || (isZ && !(datetimeMode & DM_IGNORE_TZ))) {
             if (hasDate) {
                 value = PyDateTimeAPI->DateTime_FromDateAndTime(
                     year, month, day, hours, mins, secs, usecs, timezone_utc,
@@ -1500,7 +1502,7 @@ struct PyHandler {
                 value = PyDateTimeAPI->Time_FromTime(
                     hours, mins, secs, usecs, timezone_utc, PyDateTimeAPI->TimeType);
             }
-        } else if (datetimeMode & DM_IGNORE_TZ || (!hasOffset && !isZ)) {
+        } else if (datetimeMode & DM_IGNORE_TZ || isNaive) {
             if (hasDate) {
                 value = PyDateTime_FromDateAndTime(year, month, day,
                                                    hours, mins, secs, usecs);
