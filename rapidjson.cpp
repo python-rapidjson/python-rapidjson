@@ -2602,15 +2602,24 @@ dumps_internal(
                (!(iterableMode & IM_ONLY_LISTS) && PyList_Check(object))) {
         writer->StartArray();
 
+        // default= may clear the dict that owns this list: keep the list and each item alive while it is serialized
+        Py_INCREF(object);
         for (Py_ssize_t i = 0; i < PyList_GET_SIZE(object); i++) {
-            if (Py_EnterRecursiveCall(" while JSONifying list object"))
+            if (Py_EnterRecursiveCall(" while JSONifying list object")) {
+                Py_DECREF(object);
                 return false;
+            }
             PyObject* item = PyList_GET_ITEM(object, i);
+            Py_INCREF(item);
             bool r = RECURSE(item);
+            Py_DECREF(item);
             Py_LeaveRecursiveCall();
-            if (!r)
+            if (!r) {
+                Py_DECREF(object);
                 return false;
+            }
         }
+        Py_DECREF(object);
 
         writer->EndArray();
     } else if (!(iterableMode & IM_ONLY_LISTS) && PyTuple_Check(object)) {
@@ -2618,15 +2627,24 @@ dumps_internal(
 
         Py_ssize_t size = PyTuple_GET_SIZE(object);
 
+        // default= may clear the dict that owns this tuple: keep the tuple and each item alive while it is serialized
+        Py_INCREF(object);
         for (Py_ssize_t i = 0; i < size; i++) {
-            if (Py_EnterRecursiveCall(" while JSONifying tuple object"))
+            if (Py_EnterRecursiveCall(" while JSONifying tuple object")) {
+                Py_DECREF(object);
                 return false;
+            }
             PyObject* item = PyTuple_GET_ITEM(object, i);
+            Py_INCREF(item);
             bool r = RECURSE(item);
+            Py_DECREF(item);
             Py_LeaveRecursiveCall();
-            if (!r)
+            if (!r) {
+                Py_DECREF(object);
                 return false;
+            }
         }
+        Py_DECREF(object);
 
         writer->EndArray();
     } else if ((PyDict_CheckExact(object)
