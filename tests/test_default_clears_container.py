@@ -42,3 +42,41 @@ def test_default_clears_dict_owning_tuple():
     dct["b"] = 5
 
     assert rapidjson.dumps(dct, default=default) == '{"a":[[7,8,9],2,3]}'
+
+
+def test_default_clears_dict_owning_value_sorted():
+    # sort_keys=True collects the values first and serializes them later: default=
+    # clearing the dict must not free the values that are still waiting to be written.
+    class Obj:
+        pass
+
+    dct = {}
+
+    def default(o):
+        dct.clear()
+        _ = [object() for _ in range(64)]
+        return [7, 8, 9]
+
+    dct["a"] = Obj()
+    dct["b"] = [1]
+
+    assert rapidjson.dumps({"z": dct}, default=default, sort_keys=True) == \
+        '{"z":{"a":[7,8,9],"b":[1]}}'
+
+
+def test_default_clears_dict_owning_dict_unsorted():
+    # The nested dict is referenced only by its parent; default= clears the parent.
+    class Obj:
+        pass
+
+    dct = {}
+
+    def default(o):
+        dct.clear()
+        _ = [object() for _ in range(64)]
+        return [7, 8, 9]
+
+    dct["a"] = {"x": Obj()}
+    dct["b"] = 5
+
+    assert rapidjson.dumps(dct, default=default) == '{"a":{"x":[7,8,9]}}'
