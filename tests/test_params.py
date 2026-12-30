@@ -410,6 +410,15 @@ def test_datetime_mode_dumps(dumps):
     assert dumps(d, datetime_mode=rj.DM_UNIX_TIME) == str(d.timestamp())
 
 
+@pytest.mark.parametrize(
+    'value, expected', [
+        ('1999-02-03T10:20:30Z', datetime(1999, 2, 3, 10, 20, 30)),
+        ('10:20:30.123Z', time(10, 20, 30, 123000)),
+    ])
+def test_ignore_zulu_timezone(value, expected, loads):
+    assert loads('"%s"' % value, datetime_mode=rj.DM_ISO8601 | rj.DM_IGNORE_TZ) == expected
+
+
 def test_datetime_mode_loads(dumps, loads):
     import pytz
 
