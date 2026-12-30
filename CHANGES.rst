@@ -27,6 +27,30 @@ Changes
 
   __ https://github.com/python-rapidjson/python-rapidjson/pull/265
 
+* Keep list and tuple items alive while dumping them (`PR #273`__), thanks to Vlad George
+  Iftode
+
+  __ https://github.com/python-rapidjson/python-rapidjson/pull/273
+
+* Require a sign before the UTC offset of ISO 8601 values (`PR #268`__), thanks to
+  marco8154
+
+  __ https://github.com/python-rapidjson/python-rapidjson/pull/268
+
+* Refuse to shift time values to UTC in ``dumps()`` (`PR #269`__), thanks to
+  marco8154
+
+  __ https://github.com/python-rapidjson/python-rapidjson/pull/269
+
+* Keep the seconds of UTC offsets in DM_ISO8601 mode (`PR #270`__), thanks to
+  marco8154
+
+  __ https://github.com/python-rapidjson/python-rapidjson/pull/270
+
+* Honor DM_IGNORE_TZ for ISO 8601 values ending in Z (`PR #272`__), thanks to Chorispora
+
+  __ https://github.com/python-rapidjson/python-rapidjson/pull/272
+
 
 1.26 (2026-11-01)
 ~~~~~~~~~~~~~~~~~
