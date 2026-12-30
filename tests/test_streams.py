@@ -66,6 +66,23 @@ def test_chunked_stream():
     assert stream.chunks == ['"~\\u', 'D80C', '\\uDD', '99~"']
 
 
+def test_chunk_filled_by_multibyte_chars():
+    # A four byte character fills the whole buffer: it must be flushed before
+    # adding the next one
+    stream = ChunkedStream()
+    rj.dump('𓆙𓆙𓆙', stream, ensure_ascii=False, chunk_size=4)
+    assert stream.chunks == ['"', '𓆙', '𓆙', '𓆙', '"']
+
+
+@pytest.mark.parametrize('chunk_size', range(4, 13))
+@pytest.mark.parametrize('text', ['𓆙' * 9, 'é' * 9, '€' * 9, 'aé€𓆙' * 5, '𓆙a€é' * 5])
+def test_chunked_multibyte_text(text, chunk_size):
+    stream = ChunkedStream()
+    rj.dump(text, stream, ensure_ascii=False, chunk_size=chunk_size)
+    assert ''.join(stream.chunks) == f'"{text}"'
+    assert all(0 < len(c.encode('utf-8')) <= chunk_size for c in stream.chunks)
+
+
 class CattyError(RuntimeError):
     pass
 
