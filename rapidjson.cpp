@@ -2396,6 +2396,27 @@ struct DictItem {
 };
 
 
+// Holds a strong reference to a PyObject for the lifetime of the guard.
+struct OwnedRef {
+    PyObject* obj;
+
+    explicit OwnedRef(PyObject* o) : obj(o) { Py_INCREF(obj); }
+    ~OwnedRef() { Py_DECREF(obj); }
+};
+
+
+// Releases the references taken on the values collected for sort_keys=True.
+struct DictItemsGuard {
+    std::vector<DictItem>& items;
+
+    explicit DictItemsGuard(std::vector<DictItem>& i) : items(i) {}
+    ~DictItemsGuard() {
+        for (size_t i = 0, s = items.size(); i < s; i++)
+            Py_DECREF(items[i].value);
+    }
+};
+
+
 static inline bool
 all_keys_are_string(PyObject* dict) {
     Py_ssize_t pos = 0;
@@ -2602,15 +2623,24 @@ dumps_internal(
                (!(iterableMode & IM_ONLY_LISTS) && PyList_Check(object))) {
         writer->StartArray();
 
+        // default= may clear the dict that owns this list: keep the list and each item alive while it is serialized
+        Py_INCREF(object);
         for (Py_ssize_t i = 0; i < PyList_GET_SIZE(object); i++) {
-            if (Py_EnterRecursiveCall(" while JSONifying list object"))
+            if (Py_EnterRecursiveCall(" while JSONifying list object")) {
+                Py_DECREF(object);
                 return false;
+            }
             PyObject* item = PyList_GET_ITEM(object, i);
+            Py_INCREF(item);
             bool r = RECURSE(item);
+            Py_DECREF(item);
             Py_LeaveRecursiveCall();
-            if (!r)
+            if (!r) {
+                Py_DECREF(object);
                 return false;
+            }
         }
+        Py_DECREF(object);
 
         writer->EndArray();
     } else if (!(iterableMode & IM_ONLY_LISTS) && PyTuple_Check(object)) {
@@ -2618,15 +2648,24 @@ dumps_internal(
 
         Py_ssize_t size = PyTuple_GET_SIZE(object);
 
+        // default= may clear the dict that owns this tuple: keep the tuple and each item alive while it is serialized
+        Py_INCREF(object);
         for (Py_ssize_t i = 0; i < size; i++) {
-            if (Py_EnterRecursiveCall(" while JSONifying tuple object"))
+            if (Py_EnterRecursiveCall(" while JSONifying tuple object")) {
+                Py_DECREF(object);
                 return false;
+            }
             PyObject* item = PyTuple_GET_ITEM(object, i);
+            Py_INCREF(item);
             bool r = RECURSE(item);
+            Py_DECREF(item);
             Py_LeaveRecursiveCall();
-            if (!r)
+            if (!r) {
+                Py_DECREF(object);
                 return false;
+            }
         }
+        Py_DECREF(object);
 
         writer->EndArray();
     } else if ((PyDict_CheckExact(object)
@@ -2645,8 +2684,13 @@ dumps_internal(
         PyObject* item;
         PyObject* coercedKey = NULL;
 
+        // default= may clear the dict that owns it: keep the dict alive while it is serialized
+        OwnedRef objectRef(object);
+
         if (!(mappingMode & MM_SORT_KEYS)) {
             while (PyDict_Next(object, &pos, &key, &item)) {
+                // default= may clear this dict while the item is being serialized
+                OwnedRef itemRef(item);
                 if (mappingMode & MM_COERCE_KEYS_TO_STRINGS) {
                     if (!PyUnicode_Check(key)) {
                         coercedKey = PyObject_Str(key);
@@ -2685,8 +2729,11 @@ dumps_internal(
             }
         } else {
             std::vector<DictItem> items;
+            // the collected values are borrowed unless we own them: default= may clear the dict
+            DictItemsGuard itemsGuard(items);
 
             while (PyDict_Next(object, &pos, &key, &item)) {
+                OwnedRef itemRef(item);
                 if (mappingMode & MM_COERCE_KEYS_TO_STRINGS) {
                     if (!PyUnicode_Check(key)) {
                         coercedKey = PyObject_Str(key);
@@ -2703,6 +2750,7 @@ dumps_internal(
                         return false;
                     }
                     ASSERT_VALID_SIZE(l);
+                    Py_INCREF(item);  // released by itemsGuard
                     items.push_back(DictItem(std::string(key_str, l), item));
                 } else if (!(mappingMode & MM_SKIP_NON_STRING_KEYS)) {
                     PyErr_SetString(PyExc_TypeError, "keys must be strings");
