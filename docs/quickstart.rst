@@ -195,9 +195,9 @@ Coercing keys when dumping
   however use ``MM_COERCE_KEYS_TO_STRINGS`` or a ``default`` function to mimic that.
 
 Arbitrary encodings
-  ``json.loads()`` accepts an ``encoding`` kwarg determining the encoding of its input,
-  when that is a ``bytes`` or ``bytearray`` instance. Although ``RapidJSON`` is able to
-  cope with several different encodings, we currently supports only the recommended one,
+  ``json.loads()`` detects whether ``bytes`` or ``bytearray`` input is encoded as
+  ``UTF-8``, ``UTF-16`` or ``UTF-32``. Although ``RapidJSON`` is able to cope with
+  several different encodings, we currently support only the recommended one,
   ``UTF-8``.
 
 ``cls`` argument to ``loads()`` and ``dumps()``
