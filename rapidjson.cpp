@@ -410,15 +410,13 @@ public:
     }
 
     void Put(Ch c) {
+        // Unless c is a continuation byte, the character before it is complete
+        if ((c & 0xC0) != 0x80)
+            multiByteChar = NULL;
         if (cursor == bufferEnd)
             Flush();
-        if (!isBinary) {
-            if ((c & 0x80) == 0) {
-                multiByteChar = NULL;
-            } else if (c & 0x40) {
-                multiByteChar = cursor;
-            }
-        }
+        if (!isBinary && (c & 0xC0) == 0xC0)
+            multiByteChar = cursor;
         *cursor++ = c;
     }
 
