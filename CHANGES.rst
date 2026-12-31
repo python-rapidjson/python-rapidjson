@@ -51,6 +51,21 @@ Changes
 
   __ https://github.com/python-rapidjson/python-rapidjson/pull/272
 
+* Preserve ``Decimal`` values when subclasses format digits for display (`PR #275`__),
+  thanks to 404rez
+
+  __ https://github.com/python-rapidjson/python-rapidjson/pull/275
+
+* Protect the container walks in ``dumps()`` on free-threaded builds (`PR #276`__), thanks to
+  Junhyung Lee
+
+  __ https://github.com/python-rapidjson/python-rapidjson/pull/276
+
+* Fix buffer overflow when dumping to a text stream with ``chunk_size=4`` (`PR #278`__),
+  thanks to Tokenless
+
+  __ https://github.com/python-rapidjson/python-rapidjson/pull/278
+
 
 1.26 (2026-11-01)
 ~~~~~~~~~~~~~~~~~
