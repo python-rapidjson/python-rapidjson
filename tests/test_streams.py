@@ -90,6 +90,25 @@ def test_underlying_stream_write_error():
         rj.dump('1234567890', stream)
 
 
+def test_underlying_stream_clears_dict():
+    # The key is referenced only by the dict: it must stay alive while it is being
+    # written, even if the stream's write() clears the dict halfway through the key.
+    class ClearingStream:
+        def __init__(self):
+            self.chunks = []
+
+        def write(self, data):
+            self.chunks.append(data)
+            if len(self.chunks) == 1:
+                dct.clear()
+                self.other = [''.join(['B'] * 200) for _ in range(32)]
+
+    dct = {''.join(['A'] * 200): 1}
+    stream = ClearingStream()
+    rj.dump(dct, stream, chunk_size=16)
+    assert b''.join(stream.chunks) == b'{"' + b'A' * 200 + b'":1}'
+
+
 @pytest.mark.parametrize('value', [
     Decimal('NaN'), Decimal('sNaN'), Decimal('-NaN123'),
     Decimal('1.5'), float('nan'),

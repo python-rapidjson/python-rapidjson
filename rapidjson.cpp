@@ -2420,7 +2420,10 @@ struct DictItem {
 struct OwnedRef {
     PyObject* obj;
 
-    explicit OwnedRef(PyObject* o) : obj(o) { Py_INCREF(obj); }
+    explicit OwnedRef(PyObject* o, bool steal = false) : obj(o) {
+        if (!steal)
+            Py_INCREF(obj);
+    }
     ~OwnedRef() { Py_DECREF(obj); }
 };
 
@@ -2437,15 +2440,57 @@ struct DictItemsGuard {
 };
 
 
+static inline PyObject*
+list_get_item_ref(PyObject* list, Py_ssize_t index) {
+#if PY_VERSION_HEX >= 0x030d0000
+    return PyList_GetItemRef(list, index);
+#else
+    PyObject* item = PyList_GetItem(list, index);
+    Py_XINCREF(item);
+    return item;
+#endif
+}
+
+
+static inline bool
+dict_next_ref(PyObject* dict, Py_ssize_t* pos, PyObject** key, PyObject** item) {
+    bool ok;
+#ifdef Py_GIL_DISABLED
+    // Lock only for the step and increfs; callers may run Python code afterward.
+    Py_BEGIN_CRITICAL_SECTION(dict);
+#endif
+    ok = PyDict_Next(dict, pos, key, item) != 0;
+    if (ok) {
+        Py_INCREF(*key);
+        Py_INCREF(*item);
+    }
+#ifdef Py_GIL_DISABLED
+    Py_END_CRITICAL_SECTION();
+#endif
+    return ok;
+}
+
+
 static inline bool
 all_keys_are_string(PyObject* dict) {
     Py_ssize_t pos = 0;
     PyObject* key;
+    bool result = true;
 
+#ifdef Py_GIL_DISABLED
+    // PyDict_Next() does not lock the dict; no Python code runs in this loop.
+    Py_BEGIN_CRITICAL_SECTION(dict);
+#endif
     while (PyDict_Next(dict, &pos, &key, NULL))
-        if (!PyUnicode_Check(key))
-            return false;
-    return true;
+        if (!PyUnicode_Check(key)) {
+            result = false;
+            break;
+        }
+#ifdef Py_GIL_DISABLED
+    Py_END_CRITICAL_SECTION();
+#endif
+
+    return result;
 }
 
 
@@ -2654,8 +2699,13 @@ dumps_internal(
                 Py_DECREF(object);
                 return false;
             }
-            PyObject* item = PyList_GET_ITEM(object, i);
-            Py_INCREF(item);
+            PyObject* item = list_get_item_ref(object, i);
+            if (item == NULL) {
+                // Concurrent shrink: drop IndexError and stop with items seen so far.
+                PyErr_Clear();
+                Py_LeaveRecursiveCall();
+                break;
+            }
             bool r = RECURSE(item);
             Py_DECREF(item);
             Py_LeaveRecursiveCall();
@@ -2712,9 +2762,10 @@ dumps_internal(
         OwnedRef objectRef(object);
 
         if (!(mappingMode & MM_SORT_KEYS)) {
-            while (PyDict_Next(object, &pos, &key, &item)) {
-                // default= may clear this dict while the item is being serialized
-                OwnedRef itemRef(item);
+            while (dict_next_ref(object, &pos, &key, &item)) {
+                // Hold original key (key may be rebound to coercedKey) and value
+                OwnedRef keyRef(key, true);
+                OwnedRef itemRef(item, true);
                 if (mappingMode & MM_COERCE_KEYS_TO_STRINGS) {
                     if (!PyUnicode_Check(key)) {
                         coercedKey = PyObject_Str(key);
@@ -2756,8 +2807,9 @@ dumps_internal(
             // the collected values are borrowed unless we own them: default= may clear the dict
             DictItemsGuard itemsGuard(items);
 
-            while (PyDict_Next(object, &pos, &key, &item)) {
-                OwnedRef itemRef(item);
+            while (dict_next_ref(object, &pos, &key, &item)) {
+                OwnedRef keyRef(key, true);
+                OwnedRef itemRef(item, true);
                 if (mappingMode & MM_COERCE_KEYS_TO_STRINGS) {
                     if (!PyUnicode_Check(key)) {
                         coercedKey = PyObject_Str(key);
