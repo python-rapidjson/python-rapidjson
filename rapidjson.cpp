@@ -2528,7 +2528,11 @@ dumps_internal(
             }
         }
 
-        PyObject* decStrObj = PyObject_Str(object);
+        // A Decimal subclass may format numbers for display, e.g. with grouping
+        // separators that the JSON reader would interpret as array delimiters.
+        PyObject* decStrObj = Py_TYPE(object) == (PyTypeObject*) decimal_type
+            ? PyObject_Str(object)
+            : PyObject_CallMethod(decimal_type, "__str__", "O", object);
         if (decStrObj == NULL)
             return false;
 

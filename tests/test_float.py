@@ -37,6 +37,17 @@ def test_decimal_nan_tokens(value, use_encoder):
         strict_encode(number)
 
 
+def test_decimal_subclass_with_grouped_digits():
+    class Amount(Decimal):
+        def __str__(self):
+            return format(self, ',f')
+
+    values = [Amount('1234.50')]
+    encoder = rj.Encoder(number_mode=rj.NM_DECIMAL)
+    assert rj.dumps(values, number_mode=rj.NM_DECIMAL) == '[1234.50]'
+    assert encoder(values) == '[1234.50]'
+
+
 def test_infinity_f():
     inf = float("inf")
 
