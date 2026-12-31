@@ -11,7 +11,7 @@
 setuptools
 
 # Needed by make release
-bump-my-version==1.7.0
+bump-my-version==1.9.1
 readme-renderer==46.0
 twine==7.0.0
 
